@@ -213,6 +213,7 @@ html, body {
   display: flex;
   justify-content: center;
 }
+.daily-source-link{margin:18px auto 8px;max-width:560px;padding:12px 15px;border-radius:12px;background:#f3f7ff;color:#5f6f86;text-align:center;font-size:.9rem}.daily-source-link a{display:block;margin-top:4px;color:#2463b5;font-weight:700;overflow-wrap:anywhere}
 
 @media (max-width: 480px) {
   .scoreboard-wrapper {

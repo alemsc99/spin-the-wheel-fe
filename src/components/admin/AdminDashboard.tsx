@@ -18,7 +18,9 @@ type Analytics = {
   multiplayer_powerups_total: number;
   time_series: { date: string; games_started: number; games_completed: number; daily_puzzles_solved: number; google_players: number; guest_players: number }[];
 };
-type Period = 'today' | '7' | '30' | 'custom';
+type Period = 'today' | 'yesterday' | '7' | 'custom';
+type DailyProposal = { id: string; italian: string; english: string; category_it: string; category_en: string; source_title: string; source_url: string };
+type DailyManagement = { date: string; fallback: { it?: { category?: string; phrase?: string }; en?: { category?: string; phrase?: string } } | null; current?: { it?: { phrase?: string }; en?: { phrase?: string } } | null; proposals: DailyProposal[]; selected_proposal_id: string | null; origin: string | null; generation_status?: string };
 const ADMIN_EMAIL = 'alessandromasci20@gmail.com';
 const formatDate = (date: Date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
 const today = () => formatDate(new Date());
@@ -36,12 +38,22 @@ export default function AdminDashboard(): React.ReactElement {
   const isIt = activeLang === 'it';
   const [authReady, setAuthReady] = useState(false);
   const [authorized, setAuthorized] = useState(false);
-  const [period, setPeriod] = useState<Period>('30');
-  const [startDate, setStartDate] = useState(daysAgo(30));
+  const [period, setPeriod] = useState<Period>('today');
+  const [startDate, setStartDate] = useState(today());
   const [endDate, setEndDate] = useState(today());
   const [data, setData] = useState<Analytics | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const [activeTab, setActiveTab] = useState<'analytics' | 'daily'>('analytics');
+  const [dailyData, setDailyData] = useState<DailyManagement | null>(null);
+  const [dailyLoading, setDailyLoading] = useState(false);
+  const [dailyError, setDailyError] = useState('');
+  const [selectedProposal, setSelectedProposal] = useState('');
+  const [publishing, setPublishing] = useState(false);
+  const [manualItalian, setManualItalian] = useState('');
+  const [manualEnglish, setManualEnglish] = useState('');
+  const [manualSaving, setManualSaving] = useState(false);
+  const [dailyRefresh, setDailyRefresh] = useState(0);
 
   useEffect(() => onAuthStateChanged(auth, user => {
     setAuthorized(user?.email?.toLowerCase() === ADMIN_EMAIL && user.emailVerified);
@@ -56,8 +68,14 @@ export default function AdminDashboard(): React.ReactElement {
     }
     if (period !== 'custom') {
       const currentDay = today();
-      setStartDate(period === 'today' ? currentDay : daysAgo(Number(period)));
-      setEndDate(currentDay);
+      if (period === 'yesterday') {
+        const previousDay = daysAgo(2);
+        setStartDate(previousDay);
+        setEndDate(previousDay);
+      } else {
+        setStartDate(period === 'today' ? currentDay : daysAgo(Number(period)));
+        setEndDate(currentDay);
+      }
     }
   }, [authReady, authorized, activeLang, navigate, period]);
 
@@ -84,6 +102,77 @@ export default function AdminDashboard(): React.ReactElement {
     return () => { cancelled = true; };
   }, [authorized, authReady, startDate, endDate]);
 
+  useEffect(() => {
+    if (!authorized || !authReady || activeTab !== 'daily') return;
+    let cancelled = false;
+    setDailyLoading(true);
+    setDailyError('');
+    void (async () => {
+      try {
+        const token = await auth.currentUser?.getIdToken();
+        const response = await fetch(`${API_URL}/admin/daily-puzzle-management`, { headers: token ? { Authorization: `Bearer ${token}` } : {} });
+        if (!response.ok) throw new Error(response.status === 403 ? 'Accesso negato.' : 'Impossibile caricare le proposte.');
+        const result = await response.json() as DailyManagement;
+        if (!cancelled) {
+          setDailyData(result);
+          setSelectedProposal(result.selected_proposal_id ?? '');
+        }
+      } catch (cause) {
+        if (!cancelled) setDailyError(cause instanceof Error ? cause.message : 'Errore di connessione.');
+      } finally {
+        if (!cancelled) setDailyLoading(false);
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [authorized, authReady, activeTab, dailyRefresh]);
+
+  async function publishSelectedProposal() {
+    if (!dailyData || !selectedProposal) return;
+    setPublishing(true);
+    setDailyError('');
+    try {
+      const token = await auth.currentUser?.getIdToken();
+      const response = await fetch(`${API_URL}/admin/daily-puzzle-publish`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+        body: JSON.stringify({ date: dailyData.date, proposal_id: selectedProposal }),
+      });
+      if (!response.ok) throw new Error('Impossibile impostare la frase per il daily puzzle.');
+      const refreshed = await fetch(`${API_URL}/admin/daily-puzzle-management`, { headers: token ? { Authorization: `Bearer ${token}` } : {} });
+      if (!refreshed.ok) throw new Error('Frase pubblicata, ma non è stato possibile aggiornare la schermata.');
+      setDailyData(await refreshed.json() as DailyManagement);
+    } catch (cause) {
+      setDailyError(cause instanceof Error ? cause.message : 'Errore di connessione.');
+    } finally {
+      setPublishing(false);
+    }
+  }
+
+  async function publishManualSentence() {
+    if (!dailyData || !manualItalian.trim() || !manualEnglish.trim()) return;
+    setManualSaving(true);
+    setDailyError('');
+    try {
+      const token = await auth.currentUser?.getIdToken();
+      const response = await fetch(`${API_URL}/admin/daily-puzzle-manual`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+        body: JSON.stringify({ date: dailyData.date, italian: manualItalian, english: manualEnglish }),
+      });
+      if (!response.ok) throw new Error(isIt ? 'Impossibile impostare la frase personalizzata.' : 'Could not set the custom sentence.');
+      const refreshed = await fetch(`${API_URL}/admin/daily-puzzle-management`, { headers: token ? { Authorization: `Bearer ${token}` } : {} });
+      if (!refreshed.ok) throw new Error(isIt ? 'Frase salvata, ma non è stato possibile aggiornare la schermata.' : 'Sentence saved, but the page could not be refreshed.');
+      setDailyData(await refreshed.json() as DailyManagement);
+      setSelectedProposal('');
+      setManualItalian('');
+      setManualEnglish('');
+    } catch (cause) {
+      setDailyError(cause instanceof Error ? cause.message : 'Errore di connessione.');
+    } finally {
+      setManualSaving(false);
+    }
+  }
+
   const modeRows = useMemo(() => Object.entries(data?.by_mode ?? {}).sort(([a], [b]) => a.localeCompare(b)), [data]);
   const categoryRows = useMemo(() => Object.entries(data?.by_category ?? {}).sort(([a], [b]) => a.localeCompare(b)), [data]);
   const powerupRows = useMemo(() => Object.entries(data?.multiplayer_powerups ?? {}).sort(([a], [b]) => a.localeCompare(b)), [data]);
@@ -106,9 +195,14 @@ export default function AdminDashboard(): React.ReactElement {
       <div><span className="admin-eyebrow">SPINWORDS · ADMIN</span><h1>{isIt ? 'Dashboard gestionale' : 'Admin dashboard'}</h1><p>{isIt ? 'Statistiche di utilizzo nel periodo selezionato' : 'Usage statistics for the selected period'}</p></div>
       <button className="admin-back" onClick={() => navigate(`/${activeLang}`)}>← {isIt ? 'Home' : 'Home'}</button>
     </header>
+    <nav className="admin-tabs" role="tablist" aria-label={isIt ? 'Sezioni dashboard' : 'Dashboard sections'}>
+      <button type="button" role="tab" aria-selected={activeTab === 'analytics'} className={activeTab === 'analytics' ? 'active' : ''} onClick={() => setActiveTab('analytics')}>{isIt ? 'KPI e statistiche' : 'KPIs & analytics'}</button>
+      <button type="button" role="tab" aria-selected={activeTab === 'daily'} className={activeTab === 'daily' ? 'active' : ''} onClick={() => setActiveTab('daily')}>{isIt ? 'Frase del giorno' : 'Daily sentence'}</button>
+    </nav>
+    {activeTab === 'analytics' ? <>
     <section className="admin-filters">
       <label>{isIt ? 'Periodo' : 'Period'}<select value={period} onChange={e => setPeriod(e.target.value as Period)}>
-        <option value="today">{isIt ? 'Oggi' : 'Today'}</option><option value="7">{isIt ? 'Ultimi 7 giorni' : 'Last 7 days'}</option><option value="30">{isIt ? 'Ultimo mese' : 'Last month'}</option><option value="custom">{isIt ? 'Personalizzato' : 'Custom'}</option>
+        <option value="today">{isIt ? 'Oggi' : 'Today'}</option><option value="yesterday">{isIt ? 'Ieri' : 'Yesterday'}</option><option value="7">{isIt ? 'Ultimi 7 giorni' : 'Last 7 days'}</option><option value="custom">{isIt ? 'Personalizzato' : 'Custom'}</option>
       </select></label>
       {period === 'custom' && <><label>{isIt ? 'Dal' : 'From'}<input type="date" value={startDate} max={endDate} onChange={e => setStartDate(e.target.value)} /></label><label>{isIt ? 'Al' : 'To'}<input type="date" value={endDate} min={startDate} max={today()} onChange={e => setEndDate(e.target.value)} /></label></>}
       <span className="admin-range">{startDate} — {endDate}</span>
@@ -147,6 +241,36 @@ export default function AdminDashboard(): React.ReactElement {
     </section>
     {loading && <p className="admin-status">{isIt ? 'Aggiornamento…' : 'Refreshing…'}</p>}
     <p className="admin-note">{isIt ? 'I dati temporali sono raccolti da questa versione in avanti. I giocatori Google indicano gli account distinti che hanno avviato almeno una partita nel periodo.' : 'Date-filtered data is collected from this version onward. Google players counts distinct accounts that started at least one game in the period.'}</p>
+    </> : <section className="admin-daily-manager">
+      <div className="admin-daily-heading"><div><h2>{isIt ? 'Proposte per il prossimo daily puzzle' : 'Next daily puzzle proposals'}</h2><p>{isIt ? 'La frase scelta sarà attiva dalla mezzanotte, ora di Roma.' : 'The selected sentence will go live at midnight, Rome time.'}</p></div><div className="admin-daily-controls">{dailyData?.date && <span>{dailyData.date}</span>}<button type="button" onClick={() => setDailyRefresh(value => value + 1)}>{isIt ? '↻ Aggiorna' : '↻ Refresh'}</button></div></div>
+      {dailyError && <div className="admin-error">{dailyError}</div>}
+      {dailyLoading && <p className="admin-status">{isIt ? 'Caricamento…' : 'Loading…'}</p>}
+      {!dailyLoading && dailyData && <>
+        <article className="admin-fallback-card"><div><span className="admin-card-tag">{isIt ? 'FALLBACK' : 'FALLBACK'}</span><h3>{dailyData.fallback?.it?.phrase || (isIt ? 'Fallback non presente in Firestore' : 'Fallback is not in Firestore')}</h3><p>{dailyData.fallback?.en?.phrase || (isIt ? 'La frase verrà letta dagli archivi JSON finché non importi i fallback.' : 'Import fallback phrases from the JSON archives to enable this option.')}</p></div><span className="admin-fallback-note">{isIt ? 'Resta attiva se non selezioni una proposta.' : 'Remains active if you do not choose a proposal.'}</span></article>
+        {dailyData.origin && dailyData.origin !== 'fallback' && <div className="admin-published-status">✓ {dailyData.origin === 'manual' ? (isIt ? 'Frase personalizzata attualmente impostata:' : 'Custom sentence currently set:') : (isIt ? 'Frase AI attualmente impostata:' : 'AI sentence currently set:')} <strong>{dailyData.current?.it?.phrase}</strong></div>}
+        {dailyData.selected_proposal_id && <div className="admin-published-status">✓ {isIt ? 'Proposta impostata per questa data.' : 'Proposal selected for this date.'}</div>}
+        {dailyData.generation_status === 'running' && <div className="admin-status">{isIt ? 'Generazione AI in corso… premi “Aggiorna” tra poco.' : 'AI generation is running… press “Refresh” shortly.'}</div>}
+        {dailyData.generation_status === 'failed' && <div className="admin-error">{isIt ? 'Generazione AI non riuscita. Controlla i log del backend.' : 'AI generation failed. Check the backend logs.'}</div>}
+        <div className="admin-proposals">
+          {dailyData.proposals.map((proposal, index) => <article className={`admin-proposal-card ${selectedProposal === proposal.id ? 'selected' : ''}`} key={proposal.id}>
+            <label className="admin-proposal-choice"><input type="radio" name="daily-proposal" value={proposal.id} checked={selectedProposal === proposal.id} onChange={() => setSelectedProposal(proposal.id)} />
+              <div className="admin-proposal-content"><span className="admin-card-tag">{isIt ? `PROPOSTA ${index + 1}` : `PROPOSAL ${index + 1}`}</span><h3>{proposal.italian}</h3><p>{proposal.english}</p><small>{proposal.category_it} · {proposal.category_en}</small></div>
+            </label>
+            <a className="admin-proposal-source" href={proposal.source_url} target="_blank" rel="noreferrer">{isIt ? `Fonte: ${proposal.source_title}` : `Source: ${proposal.source_title}`} ↗</a>
+          </article>)}
+        </div>
+        {!dailyData.proposals.length && dailyData.generation_status !== 'running' && <p className="admin-daily-empty">{isIt ? 'Non ci sono proposte per questa data. Se la generazione è già stata eseguita, resta attivo il fallback.' : 'There are no proposals for this date. If generation has run, the fallback remains active.'}</p>}
+        <button type="button" className="admin-publish-button" disabled={!selectedProposal || publishing || selectedProposal === dailyData.selected_proposal_id} onClick={() => void publishSelectedProposal()}>{publishing ? (isIt ? 'Pubblicazione…' : 'Publishing…') : (isIt ? 'Imposta frase selezionata' : 'Set selected sentence')}</button>
+        <section className="admin-manual-form">
+          <div><h3>{isIt ? 'Scrivi una frase da zero' : 'Write a sentence from scratch'}</h3><p>{isIt ? 'Inserisci entrambe le versioni: quella scelta sostituirà il fallback e le eventuali proposte AI.' : 'Enter both language versions. This will replace the fallback or any selected AI proposal.'}</p></div>
+          <div className="admin-manual-fields">
+            <label>{isIt ? 'Italiano' : 'Italian'}<textarea value={manualItalian} onChange={event => setManualItalian(event.target.value)} maxLength={200} rows={3} placeholder={isIt ? 'Scrivi la frase in italiano' : 'Write the Italian sentence'} /></label>
+            <label>{isIt ? 'Inglese equivalente' : 'Equivalent English'}<textarea value={manualEnglish} onChange={event => setManualEnglish(event.target.value)} maxLength={200} rows={3} placeholder={isIt ? 'Scrivi la versione equivalente in inglese' : 'Write the equivalent English version'} /></label>
+          </div>
+          <button type="button" className="admin-publish-button" disabled={!manualItalian.trim() || !manualEnglish.trim() || manualSaving} onClick={() => void publishManualSentence()}>{manualSaving ? (isIt ? 'Salvataggio…' : 'Saving…') : (isIt ? 'Imposta frase personalizzata' : 'Set custom sentence')}</button>
+        </section>
+      </>}
+    </section>}
   </main>;
 }
 

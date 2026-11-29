@@ -14,7 +14,7 @@ export type ScoreboardEntry = {
   secretPhrase: string;
 };
 
-type DailyResult = { date?: string; score?: number; spins?: number; stats?: {current_streak?: number; best_streak?: number; best_score?: number; completed_count?: number}; alreadyPlayed?: boolean };
+type DailyResult = { date?: string; score?: number; spins?: number; source_url?: string; source_title?: string; stats?: {current_streak?: number; best_streak?: number; best_score?: number; completed_count?: number}; alreadyPlayed?: boolean };
 
 export default function ScoreboardPage({ ranking, onPlayAgain, dailyResult, dailyMode, isAuthenticated, onDailyBack }: { ranking: ScoreboardEntry[]; onPlayAgain: () => void; dailyResult?: DailyResult | null; dailyMode?: boolean; isAuthenticated?: boolean; onDailyBack?: () => void }): React.ReactElement {
   const { t } = useTranslation();
@@ -146,6 +146,7 @@ export default function ScoreboardPage({ ranking, onPlayAgain, dailyResult, dail
                 <div><strong>🏆 {dailyResult.stats.best_streak || 0}</strong><span>{currentLang === 'it' ? 'Migliore streak' : 'Best streak'}</span></div>
                 <div><strong>🪙 {dailyResult.stats.best_score || 0}</strong><span>{currentLang === 'it' ? 'Miglior punteggio' : 'Best score'}</span></div>
               </div>}
+              {dailyResult?.source_url && <p className="daily-source-link">{currentLang === 'it' ? 'Ispirata a:' : 'Inspired by:'} <a href={dailyResult.source_url} target="_blank" rel="noreferrer">{dailyResult.source_title || (currentLang === 'it' ? 'Leggi la notizia' : 'Read the article')} ↗</a></p>}
               <div className="scoreboard-actions">
                 <button type="button" className="play-again-btn" onClick={shareResult}>{copied ? (currentLang === 'it' ? 'Copiato!' : 'Copied!') : (currentLang === 'it' ? 'Condividi risultato' : 'Share result')}</button>
                 <button type="button" className="play-again-btn" onClick={onDailyBack}>{currentLang === 'it' ? 'Torna alla home' : 'Back to home'}</button>
