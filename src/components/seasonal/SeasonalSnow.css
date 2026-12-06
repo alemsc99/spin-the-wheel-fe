@@ -24,6 +24,31 @@
   animation: seasonal-snowfall 14s linear infinite;
 }
 
+.holiday-logo-icon {
+  display: none;
+}
+
+.holiday-theme .holiday-logo {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.18em;
+  padding-right: 0.5em;
+  padding-left: 0.5em;
+  white-space: nowrap;
+}
+
+.holiday-theme .holiday-logo-icon {
+  display: block;
+  flex: 0 0 auto;
+  width: auto;
+  height: 2.4em;
+  max-width: none;
+  object-fit: contain;
+  overflow: visible;
+  filter: drop-shadow(0 2px 3px rgba(13, 63, 59, 0.28));
+}
+
 @keyframes seasonal-snowfall {
   from { transform: translate3d(0, 0, 0) rotate(0deg); }
   to { transform: translate3d(var(--snow-drift), 112vh, 0) rotate(360deg); }

@@ -387,7 +387,10 @@ export default function StartScreen({ onStart }: StartScreenProps): React.ReactE
           </div>
         )}
 
-        <h1 className="title fancy-title">{isIt ? 'SpinWords' : 'SpinWords'}</h1>
+        <h1 className="title fancy-title holiday-logo">
+          <img className="holiday-logo-icon holiday-logo-snowman" src="/snowman-winter.png" alt="" aria-hidden="true" />
+          <span>SpinWords</span>
+        </h1>
 
         {/* Step progress indicator */}
         <div className="carousel-steps">
