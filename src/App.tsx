@@ -23,6 +23,7 @@ import HalfGameReel from './components/half_game_reel/HalfGameReel.jsx';
 import RulesPage from './components/rules/RulesPage';
 import AdminDashboard from './components/admin/AdminDashboard';
 import ScoreboardPage from './components/scoreboard/ScoreboardPage.tsx';
+import SeasonalSnow, { isHolidayThemeActive } from './components/seasonal/SeasonalSnow';
 import ShieldOverlay from './components/overlays/ShieldOverlay.tsx';
 import DoubleOverlay from './components/overlays/DoubleOverlay.tsx';
 import LoseItAllOverlay from './components/overlays/LoseItAllOverlay.tsx';
@@ -41,6 +42,7 @@ import { auth } from './firebaseConfig';
 const SUPPORTED_LANGS: Lang[] = ['it', 'en'];
 const LEGACY_ROUTES = new Set<string>(['game', 'rules', 'scoreboard']);
 function AppContent() {
+  const holidayThemeActive = isHolidayThemeActive();
   const [numPlayers, setNumPlayers] = useState(2);
   const [playerNames, setPlayerNames] = useState<string[]>([]);
   const [playerScores, setPlayerScores] = useState<Record<string, number>>({});
@@ -1356,7 +1358,7 @@ function AppContent() {
   const urlDefault = `${baseUrl}/it${currentPathSuffix}`; // Lingua predefinita coerente con il redirect iniziale
 
   return (
-    <div className="app-root" style={{ padding: 16, position: 'relative' }}>
+    <div className={`app-root${holidayThemeActive ? ' holiday-theme' : ''}`} style={{ padding: 16, position: 'relative' }}>
       <Helmet>
         <html lang={effectiveLang} />
         <link rel="alternate" hrefLang="it" href={urlIt} />
@@ -1380,6 +1382,7 @@ function AppContent() {
         )}
         <meta name="robots" content={isIndexablePage ? 'index, follow' : 'noindex, follow'} />
       </Helmet>
+      <SeasonalSnow active={holidayThemeActive} />
       <Routes>
         <Route path="/" element={<Navigate to={localizedStartPath} replace />} />
         <Route path="/game" element={<Navigate to={localizedGamePath} replace />} />
