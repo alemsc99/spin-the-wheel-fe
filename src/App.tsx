@@ -7,7 +7,7 @@ import GameCenter from './components/game_center/GameCenter.jsx';
 import { ErrorOverlay } from './components/overlays/Overlays.jsx';
 import StartScreenWrapper from './components/start_screen/StartScreenWrapper.tsx';
 import './App.css';
-import { BrowserRouter, Routes, Route, Navigate, useLocation, useNavigate } from 'react-router-dom';
+import { BrowserRouter, Routes, Route, Navigate, useLocation, useNavigate, Link } from 'react-router-dom';
 import './index.css';
 import "./components/letters_grid/LettersGrid.css";
 import { useTranslation, type Lang } from './i18n/TranslationProvider';
@@ -37,11 +37,14 @@ import GuessPhraseIncorrectOverlay from './components/overlays/GuessPhraseIncorr
 import ReelOverlay from './components/overlays/ReelOverlay.tsx';
 import { Helmet } from 'react-helmet-async';
 import { auth } from './firebaseConfig';
+import { PrivacyConsentProvider, PrivacyConsentBanner, usePrivacyConsent } from './privacy/PrivacyConsent';
+import PrivacyNoticePage from './privacy/PrivacyNoticePage';
 
 
 const SUPPORTED_LANGS: Lang[] = ['it', 'en'];
 const LEGACY_ROUTES = new Set<string>(['game', 'rules', 'scoreboard']);
 function AppContent() {
+  const { openPreferences } = usePrivacyConsent();
   const holidayThemeActive = isHolidayThemeActive();
   const [numPlayers, setNumPlayers] = useState(2);
   const [playerNames, setPlayerNames] = useState<string[]>([]);
@@ -1572,6 +1575,7 @@ function AppContent() {
           )}
         />
         <Route path="/:lang/rules" element={<RulesPage />} />
+        <Route path="/:lang/privacy" element={<PrivacyNoticePage lang={effectiveLang} />} />
         <Route path="/:lang/admin" element={<AdminDashboard />} />
         <Route path="*" element={<Navigate to={localizedStartPath} replace />} />
           </Routes>
@@ -1648,8 +1652,12 @@ function AppContent() {
         result={reelResult}
         onClose={handleReelClose}
       />
-      <footer style={{ marginTop: 24 }}>
+      <footer className="app-privacy-footer">
+        <Link to={`/${effectiveLang}/privacy`}>{effectiveLang === 'it' ? 'Informativa privacy' : 'Privacy notice'}</Link>
+        <button type="button" onClick={openPreferences}>{effectiveLang === 'it' ? 'Preferenze Analytics' : 'Analytics preferences'}</button>
+        <a href="mailto:spinwords.assistance@gmail.com">{effectiveLang === 'it' ? 'Contatti' : 'Contact'}</a>
       </footer>
+      <PrivacyConsentBanner lang={effectiveLang} />
     </div>
   )
 
@@ -1660,7 +1668,9 @@ export default function App() {
   return (
     <GoogleOAuthProvider clientId={googleClientId}>
       <BrowserRouter>
-        <AppContent />
+        <PrivacyConsentProvider>
+          <AppContent />
+        </PrivacyConsentProvider>
       </BrowserRouter>
     </GoogleOAuthProvider>
   );

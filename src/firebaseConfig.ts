@@ -1,4 +1,3 @@
-import { getAnalytics } from "firebase/analytics";
 import { initializeApp } from "firebase/app";
 import { getAuth, GoogleAuthProvider } from "firebase/auth";
 
@@ -18,4 +17,26 @@ const app = initializeApp(firebaseConfig);
 // Esporta gli strumenti che ti servono
 export const auth = getAuth(app);
 export const googleProvider = new GoogleAuthProvider();
-export const analytics = getAnalytics(app);
+
+let analyticsInstance: import("firebase/analytics").Analytics | null = null;
+let analyticsConsentRequest = 0;
+
+/** Load Firebase Analytics only after the user has opted in. */
+export async function setFirebaseAnalyticsConsent(allowed: boolean): Promise<void> {
+  const request = ++analyticsConsentRequest;
+  if (!allowed) {
+    if (analyticsInstance) {
+      const { setAnalyticsCollectionEnabled } = await import("firebase/analytics");
+      setAnalyticsCollectionEnabled(analyticsInstance, false);
+    }
+    return;
+  }
+
+  const analyticsSdk = await import("firebase/analytics");
+  if (!(await analyticsSdk.isSupported())) return;
+  // A later rejection must win if initialization/support checks are still pending.
+  if (request !== analyticsConsentRequest) return;
+
+  analyticsInstance ??= analyticsSdk.getAnalytics(app);
+  analyticsSdk.setAnalyticsCollectionEnabled(analyticsInstance, request === analyticsConsentRequest);
+}

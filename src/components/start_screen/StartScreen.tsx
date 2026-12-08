@@ -579,6 +579,9 @@ export default function StartScreen({ onStart }: StartScreenProps): React.ReactE
                   {t('lang.en')}
                 </Link>
               </div>
+              <p className="login-privacy-link">
+                <Link to={`/${lang}/privacy`}>{isIt ? 'Informativa privacy' : 'Privacy notice'}</Link>
+              </p>
             </div>
 
             {/* ===== SLIDE 1: GAME MODE ===== */}
