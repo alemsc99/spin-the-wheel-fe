@@ -23,6 +23,7 @@ type DailyProposal = { id: string; italian: string; english: string; category_it
 type DailyCategory = { it: string; en: string };
 type DailyManagement = { date: string; fallback: { it?: { category?: string; phrase?: string }; en?: { category?: string; phrase?: string } } | null; current?: { it?: { category?: string; phrase?: string }; en?: { category?: string; phrase?: string } } | null; proposals: DailyProposal[]; categories: DailyCategory[]; selected_proposal_id: string | null; origin: string | null; generation_status?: string };
 type DailyDraft = { italian: string; english: string; category_it: string };
+type ContentGenerationJob = { id: string; status: 'queued' | 'running' | 'completed' | 'failed'; phase: string; progress: number; category: string; phrase: string; filename: string | null; error: string | null };
 const ADMIN_EMAIL = 'alessandromasci20@gmail.com';
 const formatDate = (date: Date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
 const today = () => formatDate(new Date());
@@ -46,7 +47,7 @@ export default function AdminDashboard(): React.ReactElement {
   const [data, setData] = useState<Analytics | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
-  const [activeTab, setActiveTab] = useState<'analytics' | 'daily'>('analytics');
+  const [activeTab, setActiveTab] = useState<'analytics' | 'daily' | 'content'>('analytics');
   const [dailyData, setDailyData] = useState<DailyManagement | null>(null);
   const [dailyLoading, setDailyLoading] = useState(false);
   const [dailyError, setDailyError] = useState('');
@@ -62,6 +63,15 @@ export default function AdminDashboard(): React.ReactElement {
   const [fallbackSaving, setFallbackSaving] = useState(false);
   const [savingProposal, setSavingProposal] = useState('');
   const [dailyRefresh, setDailyRefresh] = useState(0);
+  const [contentCategory, setContentCategory] = useState('Viaggi');
+  const [contentPhrase, setContentPhrase] = useState('UNA VALIGIA LEGGERA PRONTA PER PARTIRE');
+  const [contentJobId, setContentJobId] = useState('');
+  const [contentJob, setContentJob] = useState<ContentGenerationJob | null>(null);
+  const [contentStarting, setContentStarting] = useState(false);
+  const [contentError, setContentError] = useState('');
+  const [contentDownloading, setContentDownloading] = useState(false);
+  const [contentDownloaded, setContentDownloaded] = useState(false);
+  const [contentDownloadError, setContentDownloadError] = useState('');
 
   const applyDailyManagement = useCallback((result: DailyManagement) => {
     setDailyData(result);
@@ -160,6 +170,97 @@ export default function AdminDashboard(): React.ReactElement {
     })();
     return () => { cancelled = true; };
   }, [authorized, authReady, activeTab, dailyRefresh, applyDailyManagement]);
+
+  useEffect(() => {
+    if (!authorized || !authReady || activeTab !== 'content' || !contentJobId || contentJob?.status === 'completed' || contentJob?.status === 'failed') return;
+    let cancelled = false;
+    const pollJob = async () => {
+      try {
+        const token = await auth.currentUser?.getIdToken();
+        const response = await fetch(`${API_URL}/admin/content-generation/${encodeURIComponent(contentJobId)}`, {
+          headers: token ? { Authorization: `Bearer ${token}` } : {},
+        });
+        if (!response.ok) throw new Error(isIt ? 'Impossibile leggere lo stato della generazione.' : 'Could not read generation status.');
+        const result = await response.json() as ContentGenerationJob;
+        if (!cancelled) {
+          setContentJob(result);
+          if (result.error) setContentError(result.error);
+          else if (result.status === 'failed') setContentError(isIt ? 'Generazione non riuscita.' : 'Generation failed.');
+        }
+      } catch (cause) {
+        if (!cancelled) setContentError(cause instanceof Error ? cause.message : (isIt ? 'Errore di connessione.' : 'Connection error.'));
+      }
+    };
+    void pollJob();
+    const intervalId = window.setInterval(() => void pollJob(), 2000);
+    return () => { cancelled = true; window.clearInterval(intervalId); };
+  }, [authorized, authReady, activeTab, contentJobId, contentJob?.status, isIt]);
+
+  async function startContentGeneration() {
+    if (!contentCategory.trim() || !contentPhrase.trim() || contentStarting || contentJob?.status === 'queued' || contentJob?.status === 'running') return;
+    setContentStarting(true);
+    setContentError('');
+    setContentDownloaded(false);
+    setContentDownloadError('');
+    setContentJobId('');
+    setContentJob(null);
+    try {
+      const token = await auth.currentUser?.getIdToken();
+      const response = await fetch(`${API_URL}/admin/content-generation`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+        body: JSON.stringify({ category: contentCategory, phrase: contentPhrase }),
+      });
+      if (!response.ok) {
+        const result = await response.json().catch(() => ({})) as { detail?: string };
+        throw new Error(result.detail || (isIt ? 'Impossibile avviare la generazione.' : 'Could not start generation.'));
+      }
+      const result = await response.json() as { id: string; status: ContentGenerationJob['status'] };
+      setContentJobId(result.id);
+      setContentJob({ id: result.id, status: result.status, phase: 'queued', progress: 0, category: contentCategory, phrase: contentPhrase, filename: null, error: null });
+    } catch (cause) {
+      setContentError(cause instanceof Error ? cause.message : (isIt ? 'Errore di connessione.' : 'Connection error.'));
+    } finally {
+      setContentStarting(false);
+    }
+  }
+
+  async function downloadGeneratedContent() {
+    if (!contentJob || contentJob.status !== 'completed' || contentDownloading) return;
+    setContentDownloading(true);
+    setContentDownloadError('');
+    try {
+      const token = await auth.currentUser?.getIdToken();
+      const response = await fetch(`${API_URL}/admin/content-generation/${encodeURIComponent(contentJob.id)}/video`, {
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+      });
+      if (!response.ok) {
+        const result = await response.json().catch(() => ({})) as { detail?: string };
+        throw new Error(result.detail || (isIt ? 'Impossibile scaricare il Reel.' : 'Could not download the Reel.'));
+      }
+      const videoBlob = await response.blob();
+      const downloadUrl = URL.createObjectURL(videoBlob);
+      const link = document.createElement('a');
+      link.href = downloadUrl;
+      link.download = contentJob.filename || `Reel_${contentJob.id.slice(0, 8)}.mp4`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      setContentDownloaded(true);
+      window.setTimeout(() => URL.revokeObjectURL(downloadUrl), 60000);
+    } catch (cause) {
+      setContentDownloadError(cause instanceof Error ? cause.message : (isIt ? 'Errore durante il download.' : 'Download failed.'));
+    } finally {
+      setContentDownloading(false);
+    }
+  }
+
+  function prepareContentFromPhrase(phrase: string, category: string) {
+    setContentPhrase(phrase);
+    setContentCategory(category);
+    setContentError('');
+    setActiveTab('content');
+  }
 
   async function publishSelectedProposal() {
     if (!dailyData || !selectedProposal) return;
@@ -272,6 +373,7 @@ export default function AdminDashboard(): React.ReactElement {
     <nav className="admin-tabs" role="tablist" aria-label={isIt ? 'Sezioni dashboard' : 'Dashboard sections'}>
       <button type="button" role="tab" aria-selected={activeTab === 'analytics'} className={activeTab === 'analytics' ? 'active' : ''} onClick={() => setActiveTab('analytics')}>{isIt ? 'KPI e statistiche' : 'KPIs & analytics'}</button>
       <button type="button" role="tab" aria-selected={activeTab === 'daily'} className={activeTab === 'daily' ? 'active' : ''} onClick={() => setActiveTab('daily')}>{isIt ? 'Frase del giorno' : 'Daily sentence'}</button>
+      <button type="button" role="tab" aria-selected={activeTab === 'content'} className={activeTab === 'content' ? 'active' : ''} onClick={() => setActiveTab('content')}>{isIt ? 'Creazione contenuti' : 'Content creation'}</button>
     </nav>
     {activeTab === 'analytics' ? <>
     <section className="admin-filters">
@@ -315,7 +417,7 @@ export default function AdminDashboard(): React.ReactElement {
     </section>
     {loading && <p className="admin-status">{isIt ? 'Aggiornamento…' : 'Refreshing…'}</p>}
     <p className="admin-note">{isIt ? 'I dati temporali sono raccolti da questa versione in avanti. I giocatori Google indicano gli account distinti che hanno avviato almeno una partita nel periodo.' : 'Date-filtered data is collected from this version onward. Google players counts distinct accounts that started at least one game in the period.'}</p>
-    </> : <section className="admin-daily-manager">
+    </> : activeTab === 'daily' ? <section className="admin-daily-manager">
       <div className="admin-daily-heading"><div><h2>{isIt ? 'Gestione frase del giorno' : 'Daily sentence management'}</h2><p>{isIt ? 'La frase scelta sarà attiva dalla mezzanotte, ora di Roma.' : 'The selected sentence will go live at midnight, Rome time.'}</p></div><div className="admin-daily-controls">{dailyData?.date && <span>{dailyData.date}</span>}<button type="button" onClick={() => setDailyRefresh(value => value + 1)}>{isIt ? '↻ Aggiorna' : '↻ Refresh'}</button></div></div>
       {dailyError && <div className="admin-error">{dailyError}</div>}
       {dailyLoading && <p className="admin-status">{isIt ? 'Caricamento…' : 'Loading…'}</p>}
@@ -326,9 +428,9 @@ export default function AdminDashboard(): React.ReactElement {
             <label>{isIt ? 'Frase in italiano' : 'Italian sentence'}<textarea value={fallbackDraft.italian} onChange={event => setFallbackDraft(draft => ({ ...draft, italian: event.target.value }))} maxLength={200} rows={2} /></label>
             <label>{isIt ? 'Frase in inglese' : 'English sentence'}<textarea value={fallbackDraft.english} onChange={event => setFallbackDraft(draft => ({ ...draft, english: event.target.value }))} maxLength={200} rows={2} /></label>
           </div>
-          <div className="admin-fallback-footer"><span className="admin-fallback-note">{isIt ? 'Resta attiva se non selezioni una proposta.' : 'Remains active if you do not choose a proposal.'}</span><button type="button" className="admin-save-inline" disabled={!fallbackDraft.italian.trim() || !fallbackDraft.english.trim() || fallbackSaving} onClick={() => void saveFallbackDraft()}>{fallbackSaving ? (isIt ? 'Salvataggio…' : 'Saving…') : (isIt ? 'Salva fallback' : 'Save fallback')}</button></div>
+          <div className="admin-fallback-footer"><span className="admin-fallback-note">{isIt ? 'Resta attiva se non selezioni una proposta.' : 'Remains active if you do not choose a proposal.'}</span><div className="admin-daily-controls"><button type="button" className="admin-save-inline" disabled={!fallbackDraft.italian.trim()} onClick={() => prepareContentFromPhrase(fallbackDraft.italian, fallbackDraft.category_it)}>{isIt ? 'Crea Reel' : 'Create Reel'}</button><button type="button" className="admin-save-inline" disabled={!fallbackDraft.italian.trim() || !fallbackDraft.english.trim() || fallbackSaving} onClick={() => void saveFallbackDraft()}>{fallbackSaving ? (isIt ? 'Salvataggio…' : 'Saving…') : (isIt ? 'Salva fallback' : 'Save fallback')}</button></div></div>
         </article>
-        {dailyData.origin && dailyData.origin !== 'fallback' && <div className="admin-published-status">✓ {dailyData.origin === 'manual' ? (isIt ? 'Frase personalizzata attualmente impostata:' : 'Custom sentence currently set:') : (isIt ? 'Frase AI attualmente impostata:' : 'AI sentence currently set:')} <strong>{dailyData.current?.it?.category} · {dailyData.current?.it?.phrase}</strong></div>}
+        {dailyData.origin && dailyData.origin !== 'fallback' && <div className="admin-published-status">✓ {dailyData.origin === 'manual' ? (isIt ? 'Frase personalizzata attualmente impostata:' : 'Custom sentence currently set:') : (isIt ? 'Frase AI attualmente impostata:' : 'AI sentence currently set:')} <strong>{dailyData.current?.it?.category} · {dailyData.current?.it?.phrase}</strong><button type="button" className="admin-save-inline admin-create-reel-inline" disabled={!dailyData.current?.it?.phrase} onClick={() => prepareContentFromPhrase(dailyData.current?.it?.phrase ?? '', dailyData.current?.it?.category ?? 'Viaggi')}>{isIt ? 'Crea Reel' : 'Create Reel'}</button></div>}
         {dailyData.selected_proposal_id && <div className="admin-published-status">✓ {isIt ? 'Proposta impostata per questa data.' : 'Proposal selected for this date.'}</div>}
         {dailyData.generation_status === 'running' && <div className="admin-status">{isIt ? 'Generazione AI in corso… premi “Aggiorna” tra poco.' : 'AI generation is running… press “Refresh” shortly.'}</div>}
         {dailyData.generation_status === 'failed' && <div className="admin-error">{isIt ? 'Generazione AI non riuscita. Controlla i log del backend.' : 'AI generation failed. Check the backend logs.'}</div>}
@@ -342,6 +444,7 @@ export default function AdminDashboard(): React.ReactElement {
               <label>{isIt ? 'Frase in inglese' : 'English sentence'}<textarea value={proposalDrafts[proposal.id]?.english ?? proposal.english} onChange={event => setProposalDrafts(drafts => ({ ...drafts, [proposal.id]: { ...drafts[proposal.id], english: event.target.value, italian: drafts[proposal.id]?.italian ?? proposal.italian, category_it: drafts[proposal.id]?.category_it ?? dailyData.categories[0]?.it ?? 'Cibo' } }))} maxLength={200} rows={2} /></label>
             </div>
             <a className="admin-proposal-source" href={proposal.source_url} target="_blank" rel="noreferrer">{isIt ? `Fonte: ${proposal.source_title}` : `Source: ${proposal.source_title}`} ↗</a>
+            <button type="button" className="admin-save-inline" disabled={!proposalDrafts[proposal.id]?.italian?.trim() && !proposal.italian.trim()} onClick={() => prepareContentFromPhrase(proposalDrafts[proposal.id]?.italian ?? proposal.italian, proposalDrafts[proposal.id]?.category_it ?? proposal.category_it)}>{isIt ? 'Crea Reel con questa frase' : 'Create Reel from this phrase'}</button>
             <button type="button" className="admin-save-inline" disabled={savingProposal === proposal.id} onClick={() => void saveProposalDraft(proposal.id)}>{savingProposal === proposal.id ? (isIt ? 'Salvataggio…' : 'Saving…') : (isIt ? 'Salva modifiche' : 'Save edits')}</button>
           </article>)}
         </div>
@@ -355,9 +458,33 @@ export default function AdminDashboard(): React.ReactElement {
             <label>{isIt ? 'Categoria' : 'Category'}<select value={manualCategory} onChange={event => setManualCategory(event.target.value)}>{dailyData.categories.map(category => <option key={category.it} value={category.it}>{category.it} / {category.en}</option>)}</select></label>
             <label>{isIt ? 'Link alla notizia (facoltativo)' : 'News link (optional)'}<input type="url" value={manualSourceUrl} onChange={event => setManualSourceUrl(event.target.value)} placeholder="https://…" /></label>
           </div>
-          <button type="button" className="admin-publish-button" disabled={!manualItalian.trim() || !manualEnglish.trim() || manualSaving} onClick={() => void publishManualSentence()}>{manualSaving ? (isIt ? 'Salvataggio…' : 'Saving…') : (isIt ? 'Imposta frase personalizzata' : 'Set custom sentence')}</button>
+          <div className="admin-daily-controls"><button type="button" className="admin-save-inline" disabled={!manualItalian.trim()} onClick={() => prepareContentFromPhrase(manualItalian, manualCategory)}>{isIt ? 'Crea Reel con questa frase' : 'Create Reel from this phrase'}</button><button type="button" className="admin-publish-button" disabled={!manualItalian.trim() || !manualEnglish.trim() || manualSaving} onClick={() => void publishManualSentence()}>{manualSaving ? (isIt ? 'Salvataggio…' : 'Saving…') : (isIt ? 'Imposta frase personalizzata' : 'Set custom sentence')}</button></div>
         </section>
       </>}
+    </section> : <section className="admin-content-manager">
+      <div className="admin-content-intro"><h2>{isIt ? 'Genera un Reel' : 'Generate a Reel'}</h2><p>{isIt ? 'Scegli categoria e frase, poi avvia la generazione. Il video sarà disponibile qui al termine.' : 'Choose a category and phrase, then start generation. The video will appear here when ready.'}</p></div>
+      <div className="admin-content-form">
+        <label>{isIt ? 'Categoria' : 'Category'}<input type="text" list="content-category-options" value={contentCategory} onChange={event => setContentCategory(event.target.value)} maxLength={50} placeholder={isIt ? 'Scrivi o scegli una categoria' : 'Type or choose a category'} />
+          <datalist id="content-category-options">
+            {(isIt ? ['Cibo', 'Viaggi', 'Sport', 'Musica', 'Tecnologia', 'Casuale'] : ['Food', 'Travels', 'Sports', 'Music', 'Technology', 'Random']).map(category => <option key={category} value={category} />)}
+          </datalist>
+        </label>
+        <label>{isIt ? 'Frase da mostrare nel Reel' : 'Phrase to show in the Reel'}<textarea value={contentPhrase} onChange={event => setContentPhrase(event.target.value)} maxLength={200} rows={3} /></label>
+        <button type="button" className="admin-publish-button" disabled={!contentCategory.trim() || !contentPhrase.trim() || contentStarting || contentJob?.status === 'queued' || contentJob?.status === 'running'} onClick={() => void startContentGeneration()}>{contentStarting ? (isIt ? 'Avvio…' : 'Starting…') : contentJob?.status === 'queued' || contentJob?.status === 'running' ? (isIt ? 'Generazione in corso…' : 'Generating…') : (isIt ? 'Genera contenuto' : 'Generate content')}</button>
+      </div>
+      {contentError && <div className="admin-error">{contentError}</div>}
+      {contentJob && <div className={`admin-content-status ${contentJob.status}`} role="status">
+        <div className="admin-content-status-heading">
+          <strong>{contentJob.status === 'queued' ? (isIt ? 'Generazione in coda…' : 'Generation queued…') : contentJob.status === 'running' ? (isIt ? 'Creazione del video in corso…' : 'Creating the video…') : contentJob.status === 'completed' ? (isIt ? `Video pronto: ${contentJob.filename}` : `Video ready: ${contentJob.filename}`) : (isIt ? 'La generazione non è riuscita.' : 'Generation failed.')}</strong>
+          <span>{contentJob.progress}%</span>
+        </div>
+        <div className="admin-progress-track" role="progressbar" aria-label={isIt ? 'Avanzamento generazione Reel' : 'Reel generation progress'} aria-valuemin={0} aria-valuemax={100} aria-valuenow={contentJob.progress}>
+          <div className="admin-progress-fill" style={{ width: `${contentJob.progress}%` }} />
+        </div>
+      </div>}
+      {contentJob?.error && <div className="admin-error">{contentJob.error}</div>}
+      {contentJob?.status === 'completed' && <button type="button" className="admin-save-inline admin-download-reel" disabled={contentDownloading || contentDownloaded} onClick={() => void downloadGeneratedContent()}>{contentDownloading ? (isIt ? 'Download in corso…' : 'Downloading…') : contentDownloaded ? (isIt ? 'Reel scaricato' : 'Reel downloaded') : (isIt ? 'Scarica il Reel' : 'Download Reel')}</button>}
+      {contentDownloadError && <div className="admin-error">{contentDownloadError}</div>}
     </section>}
   </main>;
 }
